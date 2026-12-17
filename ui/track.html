@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SafePulse - Live Location</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+  html,body{margin:0;height:100%;font-family:system-ui,Arial,sans-serif}
+  #bar{position:absolute;top:0;left:0;right:0;z-index:1000;background:#fff;padding:10px 14px;
+       box-shadow:0 2px 8px rgba(0,0,0,.2);display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+  #status{font-weight:700;padding:3px 10px;border-radius:12px;color:#fff;background:#6b7280}
+  #status.active{background:#dc2626}#status.countdown{background:#d97706}
+  #meta{font-size:13px;color:#374151;flex:1}
+  button,a.btn{border:0;background:#2563eb;color:#fff;padding:7px 12px;border-radius:8px;font-size:13px;text-decoration:none;cursor:pointer}
+  #map{position:absolute;inset:0}
+  body.embed #bar{display:none}
+  .pulse{width:18px;height:18px;border-radius:50%;background:#dc2626;border:3px solid #fff;
+         box-shadow:0 0 0 0 rgba(220,38,38,.7);animation:p 1.6s infinite}
+  @keyframes p{70%{box-shadow:0 0 0 18px rgba(220,38,38,0)}100%{box-shadow:0 0 0 0 rgba(220,38,38,0)}}
+</style></head>
+<body>
+<div id="bar">
+  <span id="status">Loading...</span>
+  <span id="meta">Live location load ho rahi hai...</span>
+  <button id="recenter">Recenter</button>
+  <a class="btn" id="gmaps" target="_blank" rel="noopener">Open in Google Maps</a>
+</div>
+<div id="map"></div>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+const qs = new URLSearchParams(location.search);
+const id = qs.get('id') || location.pathname.split('/').pop();
+if (qs.get('embed')) document.body.classList.add('embed');
+
+const map = L.map('map').setView([30.37, 69.34], 5);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+  {maxZoom: 19, attribution: '&copy; OpenStreetMap'}).addTo(map);
+const marker = L.marker([0, 0], {icon: L.divIcon({className: '', html: '<div class="pulse"></div>', iconSize: [18, 18]})});
+const accCircle = L.circle([0, 0], {radius: 0, color: '#dc2626', weight: 1, fillOpacity: .08});
+const trail = L.polyline([], {color: '#dc2626', weight: 4, opacity: .7}).addTo(map);
+let follow = true, placed = false, lastUpdate = null;
+map.on('dragstart', () => follow = false);
+document.getElementById('recenter').onclick = () => { follow = true; map.setView(marker.getLatLng(), 17); };
+
+async function tick() {
+  try {
+    const r = await fetch('/api/track/' + encodeURIComponent(id));
+    if (!r.ok) throw new Error('Alert nahi mila');
+    const d = await r.json();
+    const ll = [d.location.lat, d.location.lng];
+    marker.setLatLng(ll); accCircle.setLatLng(ll).setRadius(d.location.accuracy_m || 0);
+    trail.setLatLngs(d.trail.map(p => [p.lat, p.lng]));
+    if (!placed) { marker.addTo(map); accCircle.addTo(map); map.setView(ll, 17); placed = true; }
+    else if (follow) map.panTo(ll);
+    const st = document.getElementById('status');
+    st.textContent = {countdown: 'ALERT STARTING', active: 'EMERGENCY ACTIVE'}[d.status] || 'ENDED';
+    st.className = d.status;
+    document.getElementById('meta').textContent =
+      d.userName + ' | ' + d.emergencyType + ' | Battery ' + d.batteryPct + '% | +/-' + (d.location.accuracy_m || '?') + ' m';
+    document.getElementById('gmaps').href = 'https://maps.google.com/?q=' + ll[0] + ',' + ll[1];
+    lastUpdate = Date.now();
+  } catch (e) {
+    document.getElementById('meta').textContent = e.message;
+  }
+}
+tick(); setInterval(tick, 3000);
+</script></body></html>
